@@ -89,7 +89,7 @@
 }
 .headRow, .row {
   display: grid;
-  grid-template-columns: 26px 1.5fr 1fr 110px 120px 100px 90px 90px 36px;
+  grid-template-columns: 1.5fr 1fr 110px 120px 100px 90px 90px 36px;
   gap: 14px;
   padding: 12px 18px;
   align-items: center;
@@ -148,15 +148,13 @@
 .pillFailed { color: var(--err); background: rgba(239, 68, 68, 0.08); }
 @keyframes dotBlink { 50% { opacity: 0; } }
 
-.star {
+.empty {
+  padding: 40px 18px;
+  text-align: center;
+  font-size: 13px;
   color: var(--text-faint);
-  cursor: pointer;
-  background: transparent;
-  border: 0;
-  padding: 0;
-  font: inherit;
+  border-bottom: 1px solid var(--border);
 }
-.starOn { color: #f59e0b; }
 
 .more {
   text-align: right;

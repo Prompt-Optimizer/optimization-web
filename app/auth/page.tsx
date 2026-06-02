@@ -12,7 +12,6 @@ const BULLETS = [
   { n: "01", title: "Run history.", body: "All your past runs, the full event log, every candidate's score breakdown." },
   { n: "02", title: "BYO keys.", body: "Bring your OpenAI / Anthropic / Gemini keys; we never persist them." },
   { n: "03", title: "Email on done.", body: "Long runs finish in the background; we ping you when they do." },
-  { n: "04", title: "Team workspaces.", body: "Share a winning prompt with an immutable runId." },
 ];
 
 export default function AuthPage() {

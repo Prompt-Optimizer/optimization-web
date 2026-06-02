@@ -1,3 +1,5 @@
+import { Suspense } from "react";
+
 import { Nav } from "@/components/Nav";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { OptimizerScreen } from "@/components/optimizer/OptimizerScreen";
@@ -12,7 +14,11 @@ export default function OptimizerPage() {
     <>
       <Nav right={{ ghost: { label: "@you", href: "/dashboard" } }} />
       <ProtectedRoute>
-        <OptimizerScreen />
+        {/* OptimizerScreen reads the `?run=` param via useSearchParams, which
+            must sit under a Suspense boundary in the App Router. */}
+        <Suspense fallback={null}>
+          <OptimizerScreen />
+        </Suspense>
       </ProtectedRoute>
     </>
   );

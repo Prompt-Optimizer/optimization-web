@@ -24,7 +24,7 @@ export const SUPPORTED_MODELS: SupportedModel[] = [
     provider: "gemini",
     name: "Gemini 2.5 Flash-Lite",
   },
-  { id: "gemini-2.0-flash", provider: "gemini", name: "Gemini 2.0 Flash" },
+  { id: "gemini-3.1-flash-lite", provider: "gemini", name: "Gemini 3.1 Flash-Lite" },
 ];
 
 export interface CriterionMeta {

@@ -44,13 +44,16 @@ export interface StartOptimizationResponse {
   runId: string;
 }
 
+// Mirrors common-lib `EventMetadata` (base-event.ts) — same shape the gateway
+// forwards over SSE and persists in the per-phase result metrics.
 export interface EventMetadata {
   cost: number;
-  durationMs: number;
-  tokens: { input: number; output: number; cachedInput: number };
+  executionTimeMs: number;
+  tokenUsage: { input: number; output: number; cachedInput: number };
 }
 
 export interface PromptGeneratedEvent {
+  runId: string;
   promptId: string;
   generatedPrompt: string;
   model: string;
@@ -59,27 +62,28 @@ export interface PromptGeneratedEvent {
 }
 
 export interface PromptEvaluatedEvent {
+  runId: string;
   promptId: string;
+  evaluationModel?: string;
   /** 0..1 */
   quality: number;
   metadata: EventMetadata;
 }
 
-export interface OptimizationCompletedEvent {
-  status: "completed" | "failed";
-  error?: string;
-}
-
+// SSE event `type` strings must match the gateway's SSE_EVENT_TYPE constants.
 export type SseEvent =
-  | { type: "prompt.generated"; data: PromptGeneratedEvent }
-  | { type: "prompt.evaluated"; data: PromptEvaluatedEvent }
-  | { type: "aggregation.started"; data: Record<string, never> }
-  | { type: "optimization.completed"; data: OptimizationCompletedEvent };
+  | { type: "prompt_generated"; data: PromptGeneratedEvent }
+  | { type: "prompt_evaluated"; data: PromptEvaluatedEvent }
+  | { type: "aggregation_started"; data: { runId: string } }
+  | { type: "completed"; data: { runId: string } }
+  | { type: "failed"; data: { runId: string; error?: string } };
 
 export interface Candidate {
   promptId: string;
   model?: string;
   prompt?: string;
+  /** The model's output when run with this prompt (from /result actual_output). */
+  actualOutput?: string;
   quality?: number;
   score?: number;
   cost: number;
@@ -117,30 +121,33 @@ export interface Pagination {
   total: number;
 }
 
+// The prompt_results collection is persisted snake_case, and the gateway returns
+// the raw documents from /optimization/:runId/result, so these mirror the wire
+// format exactly (NOT the camelCase SSE EventMetadata).
 export interface TokenUsageData {
   input: number;
   output: number;
-  cachedInput: number;
+  cached_input: number;
 }
 
 export interface CostMetricsData {
-  tokenUsage: TokenUsageData;
+  token_usage: TokenUsageData;
   cost: number;
-  executionTimeMs: number;
+  execution_time_ms: number;
 }
 
 export interface PromptResultEntity {
-  promptId: string;
-  runId: string;
-  userId: string;
-  generatedPrompt: string;
-  evaluationModel?: string;
-  actualOutput?: string;
+  prompt_id: string;
+  run_id: string;
+  user_id: string;
+  generated_prompt: string;
+  evaluation_model?: string;
+  actual_output?: string;
   quality?: number;
   score?: number;
-  generationMetrics: CostMetricsData;
-  runMetrics?: CostMetricsData;
-  scoringMetrics?: CostMetricsData;
+  generation_metrics: CostMetricsData;
+  run_metrics?: CostMetricsData;
+  scoring_metrics?: CostMetricsData;
 }
 
 export interface OptimizationMetrics {
@@ -151,6 +158,7 @@ export interface OptimizationMetrics {
 
 export interface RankingEntry {
   promptId: string;
+  evaluationModel?: string;
   score: number;
 }
 
@@ -175,7 +183,9 @@ export interface RunSummary {
   bestPromptId?: string;
   metrics?: OptimizationMetrics;
   rankings?: RankingEntry[];
-  evaluation: { type: EvaluationType };
+  /** Full run config the gateway persists — used to repopulate the locked form. */
+  optimizationCriteria?: OptimizationCriterion[];
+  evaluation: EvaluationConfig;
   /** ISO timestamp from Mongo `created_at`. */
   createdAt: string;
 }

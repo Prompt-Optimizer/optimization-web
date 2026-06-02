@@ -2,8 +2,13 @@
 
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 
-import { getResult, getStatus, sseUrl, startOptimization } from "./api";
-import { DEFAULT_FORM_STATE, buildStartDto, type FormState } from "./form";
+import { getResult, getStatus, listRuns, sseUrl, startOptimization } from "./api";
+import {
+  DEFAULT_FORM_STATE,
+  buildStartDto,
+  formFromRun,
+  type FormState,
+} from "./form";
 import { simulateRun } from "./simulator";
 import type {
   Candidate,
@@ -89,23 +94,25 @@ const reducer = (state: RunState, action: Action): RunState => {
       };
     }
     case "event": {
-      const { type, data } = action.evt;
-      if (type === "prompt.generated") {
+      const evt = action.evt;
+      if (evt.type === "prompt_generated") {
+        const { data } = evt;
+        const key = candidateKey(data.promptId, data.evaluationModel);
         const prev =
-          state.candidates[data.promptId] || { promptId: data.promptId, cost: 0 };
+          state.candidates[key] || { promptId: key, cost: 0 };
         const cand: Candidate = {
           ...prev,
-          model: data.model,
+          model: data.evaluationModel ?? data.model,
           prompt: data.generatedPrompt,
-          latency: data.metadata?.durationMs,
+          latency: data.metadata?.executionTimeMs,
           cost: (prev.cost || 0) + (data.metadata?.cost || 0),
-          tokens: data.metadata?.tokens
-            ? data.metadata.tokens.input + data.metadata.tokens.output
+          tokens: data.metadata?.tokenUsage
+            ? data.metadata.tokenUsage.input + data.metadata.tokenUsage.output
             : prev.tokens,
         };
         return {
           ...state,
-          candidates: { ...state.candidates, [data.promptId]: cand },
+          candidates: { ...state.candidates, [key]: cand },
           counters: {
             generated: state.counters.generated + 1,
             evaluated: state.counters.evaluated,
@@ -113,14 +120,16 @@ const reducer = (state: RunState, action: Action): RunState => {
           },
         };
       }
-      if (type === "prompt.evaluated") {
+      if (evt.type === "prompt_evaluated") {
+        const { data } = evt;
+        const key = candidateKey(data.promptId, data.evaluationModel);
         const prev =
-          state.candidates[data.promptId] || { promptId: data.promptId, cost: 0 };
+          state.candidates[key] || { promptId: key, cost: 0 };
         return {
           ...state,
           candidates: {
             ...state.candidates,
-            [data.promptId]: {
+            [key]: {
               ...prev,
               quality: data.quality,
               score: data.quality,
@@ -134,15 +143,14 @@ const reducer = (state: RunState, action: Action): RunState => {
           },
         };
       }
-      if (type === "aggregation.started") {
+      if (evt.type === "aggregation_started") {
         return { ...state, status: "ranking" };
       }
-      if (type === "optimization.completed") {
-        return {
-          ...state,
-          status: data.status === "completed" ? "completed" : "failed",
-          error: data.error ?? null,
-        };
+      if (evt.type === "completed") {
+        return { ...state, status: "completed", error: null };
+      }
+      if (evt.type === "failed") {
+        return { ...state, status: "failed", error: evt.data.error ?? null };
       }
       return state;
     }
@@ -166,7 +174,7 @@ export interface UseOptimization {
   start: () => Promise<void>;
   reset: () => void;
   /** Loads status + result for an existing runId and re-subscribes to SSE if it's still running. */
-  hydrate: (runId: string) => Promise<void>;
+  hydrate: (runId: string, opts?: { restoreForm?: boolean }) => Promise<void>;
   hydrating: boolean;
 }
 
@@ -177,39 +185,41 @@ interface Options {
   onRunIdChange?: (runId: string) => void;
 }
 
+const candidateKey = (promptId: string, evaluationModel?: string): string =>
+  evaluationModel ? `${promptId}__${evaluationModel}` : promptId;
+
 const phaseCost = (m?: { cost: number }): number => m?.cost ?? 0;
-const phaseDuration = (m?: { executionTimeMs: number }): number =>
-  m?.executionTimeMs ?? 0;
+const phaseDuration = (m?: { execution_time_ms: number }): number =>
+  m?.execution_time_ms ?? 0;
 
 const candidateFromResult = (
   p: PromptResultEntity,
-  bestPromptId: string | undefined,
 ): Candidate => {
   const tokens =
-    (p.generationMetrics?.tokenUsage?.input ?? 0) +
-    (p.generationMetrics?.tokenUsage?.output ?? 0) +
-    (p.runMetrics?.tokenUsage?.input ?? 0) +
-    (p.runMetrics?.tokenUsage?.output ?? 0) +
-    (p.scoringMetrics?.tokenUsage?.input ?? 0) +
-    (p.scoringMetrics?.tokenUsage?.output ?? 0);
+    (p.generation_metrics?.token_usage?.input ?? 0) +
+    (p.generation_metrics?.token_usage?.output ?? 0) +
+    (p.run_metrics?.token_usage?.input ?? 0) +
+    (p.run_metrics?.token_usage?.output ?? 0) +
+    (p.scoring_metrics?.token_usage?.input ?? 0) +
+    (p.scoring_metrics?.token_usage?.output ?? 0);
   const cost =
-    phaseCost(p.generationMetrics) +
-    phaseCost(p.runMetrics) +
-    phaseCost(p.scoringMetrics);
+    phaseCost(p.generation_metrics) +
+    phaseCost(p.run_metrics) +
+    phaseCost(p.scoring_metrics);
   const latency =
-    phaseDuration(p.generationMetrics) +
-    phaseDuration(p.runMetrics) +
-    phaseDuration(p.scoringMetrics);
+    phaseDuration(p.generation_metrics) +
+    phaseDuration(p.run_metrics) +
+    phaseDuration(p.scoring_metrics);
   return {
-    promptId: p.promptId,
-    model: p.evaluationModel,
-    prompt: p.generatedPrompt,
+    promptId: candidateKey(p.prompt_id, p.evaluation_model),
+    model: p.evaluation_model,
+    prompt: p.generated_prompt,
+    actualOutput: p.actual_output,
     quality: p.quality,
     score: p.score ?? p.quality,
     cost,
     latency,
     tokens: tokens || undefined,
-    winner: p.promptId === bestPromptId,
   };
 };
 
@@ -235,10 +245,11 @@ const fromHydration = (
   let generated = 0;
   let evaluated = 0;
   for (const p of r.prompts) {
-    candidates[p.promptId] = candidateFromResult(p, r.bestPromptId);
-    if (p.generatedPrompt) generated++;
+    const key = candidateKey(p.prompt_id, p.evaluation_model);
+    candidates[key] = candidateFromResult(p);
+    if (p.generated_prompt) generated++;
     if (typeof p.score === "number" || typeof p.quality === "number") evaluated++;
-    cost += candidates[p.promptId].cost;
+    cost += candidates[key].cost;
   }
   return {
     candidates,
@@ -254,6 +265,9 @@ export function useOptimization(options: Options = {}): UseOptimization {
   const [hydrating, setHydrating] = useState(false);
 
   const unsubRef = useRef<(() => void) | null>(null);
+  const hydrateRef = useRef<
+    ((id: string, opts?: { restoreForm?: boolean }) => Promise<void>) | null
+  >(null);
   const onRunIdChangeRef = useRef(options.onRunIdChange);
   onRunIdChangeRef.current = options.onRunIdChange;
 
@@ -285,67 +299,116 @@ export function useOptimization(options: Options = {}): UseOptimization {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [run.status]);
 
-  const subscribeLive = useCallback(
-    (runId: string, dto?: StartOptimizationDto) => {
-      const url = sseUrl(runId);
-      let started = false;
-      let usedSim = false;
-
-      const handleEvent = (e: SseEvent) => {
-        started = true;
-        dispatch({ kind: "event", evt: e });
-      };
-
-      try {
-        const es = new EventSource(url, { withCredentials: true });
-        es.onmessage = (m) => {
-          try {
-            const parsed = JSON.parse(m.data) as SseEvent;
-            handleEvent(parsed);
-          } catch {
-            /* ignore malformed */
-          }
-        };
-        es.onerror = () => {
-          es.close();
-          if (started || usedSim || !dto) return;
-          usedSim = true;
+  const logEvent = useCallback(
+    (e: SseEvent) => {
+      switch (e.type) {
+        case "prompt_generated":
           log(
-            '<span class="text-warn">! sse failed — falling back to simulated stream</span>',
+            `<span class="text-fg">prompt.generated</span> <span class="text-accent">${e.data.promptId}</span> · <span class="text-yellow">${e.data.model}</span>`,
           );
-          unsubRef.current = simulateRun(dto, handleEvent);
-        };
-        unsubRef.current = () => es.close();
-
-        if (dto) {
-          // If nothing has come through, assume gateway is down and simulate.
-          setTimeout(() => {
-            if (!started && !usedSim) {
-              usedSim = true;
-              log(
-                '<span class="text-warn">! no events received — simulating</span>',
-              );
-              try {
-                es.close();
-              } catch {}
-              unsubRef.current = simulateRun(dto, handleEvent);
-            }
-          }, 800);
-        }
-      } catch {
-        if (dto) {
+          break;
+        case "prompt_evaluated":
           log(
-            '<span class="text-warn">! EventSource unavailable — simulating</span>',
+            `<span class="text-fg">prompt.evaluated</span> <span class="text-accent">${e.data.promptId}</span> · quality=<span class="text-yellow">${
+              typeof e.data.quality === "number" ? e.data.quality.toFixed(3) : e.data.quality
+            }</span>`,
           );
-          unsubRef.current = simulateRun(dto, handleEvent);
-        }
+          break;
+        case "aggregation_started":
+          log(
+            '<span class="text-fg">aggregation.started</span> · ranking candidates…',
+          );
+          break;
+        case "completed":
+          log('<span class="text-ok">✓ optimization.completed</span>');
+          break;
+        case "failed":
+          log(
+            `<span class="text-err">✗ optimization.failed</span> ${e.data.error ?? ""}`,
+          );
+          break;
       }
     },
     [log],
   );
 
+  const subscribeLive = useCallback(
+    (runId: string, dto?: StartOptimizationDto) => {
+      const url = sseUrl(runId);
+      let opened = false;
+      let done = false;
+      let usedSim = false;
+      let es: EventSource | null = null;
+
+      const handleEvent = (e: SseEvent) => {
+        logEvent(e);
+        dispatch({ kind: "event", evt: e });
+        if (e.type === "completed" || e.type === "failed") {
+          done = true;
+          es?.close();
+          // Pull the authoritative final ranking (mcdm score + bestPromptId)
+          // that the aggregator persisted before emitting `completed`.
+          // Skip for the simulator — its runId isn't real.
+          if (e.type === "completed" && !usedSim) {
+            void hydrateRef.current?.(runId);
+          }
+        }
+      };
+
+      const fallbackToSim = (reason: string) => {
+        if (usedSim || done || !dto) return;
+        usedSim = true;
+        es?.close();
+        log(`<span class="text-warn">! ${reason} — simulating</span>`);
+        unsubRef.current = simulateRun(dto, runId, handleEvent);
+      };
+
+      try {
+        es = new EventSource(url, { withCredentials: true });
+      } catch {
+        fallbackToSim("EventSource unavailable");
+        return;
+      }
+
+      es.onopen = () => {
+        opened = true;
+        log(
+          `<span class="text-fg">sse.connected</span> <span class="text-accent">"${runId}"</span>`,
+        );
+      };
+      es.onmessage = (m) => {
+        try {
+          handleEvent(JSON.parse(m.data) as SseEvent);
+        } catch {
+          /* ignore malformed */
+        }
+      };
+      es.onerror = () => {
+        // Stream ended after completion, or a transient drop the browser will
+        // retry on its own — only treat a never-opened connection as a failure.
+        if (done) {
+          es?.close();
+          return;
+        }
+        if (opened) return;
+        fallbackToSim("sse connection failed");
+      };
+
+      unsubRef.current = () => es?.close();
+
+      // Safety net: if the stream never opens at all, simulate (demo fallback).
+      // A healthy pipeline fires `onopen` within ~1s, so this never fires then.
+      if (dto) {
+        setTimeout(() => {
+          if (!opened && !usedSim && !done) fallbackToSim("no sse connection");
+        }, 6000);
+      }
+    },
+    [log, logEvent],
+  );
+
   const hydrate = useCallback(
-    async (runId: string) => {
+    async (runId: string, opts?: { restoreForm?: boolean }) => {
       setHydrating(true);
       try {
         if (unsubRef.current) {
@@ -366,6 +429,18 @@ export function useOptimization(options: Options = {}): UseOptimization {
         log(
           `<span class="text-fg">run.restore</span> <span class="text-accent">"${runId}"</span> · processed=<span class="text-yellow">${s.processedCount}</span>/<span class="text-yellow">${s.totalEvaluations}</span>`,
         );
+        // When opened directly by runId (not the live start flow), repopulate the
+        // left panel from the persisted config so it shows what's being optimized.
+        // Best-effort: the config only lives on the user's runs list.
+        if (opts?.restoreForm) {
+          try {
+            const { runs } = await listRuns(1, 100);
+            const found = runs.find((x) => x.runId === runId);
+            if (found) setForm(formFromRun(found));
+          } catch {
+            /* config restore is best-effort — the run still loads without it */
+          }
+        }
         if (s.status === "pending") {
           subscribeLive(runId);
         }
@@ -377,8 +452,9 @@ export function useOptimization(options: Options = {}): UseOptimization {
         setHydrating(false);
       }
     },
-    [log, subscribeLive],
+    [log, subscribeLive, setForm],
   );
+  hydrateRef.current = hydrate;
 
   const start = useCallback(async () => {
     const { dto, errors } = buildStartDto(form);
@@ -416,7 +492,7 @@ export function useOptimization(options: Options = {}): UseOptimization {
   const initialRunIdRef = useRef(options.initialRunId);
   useEffect(() => {
     const id = initialRunIdRef.current;
-    if (id) void hydrate(id);
+    if (id) void hydrate(id, { restoreForm: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
