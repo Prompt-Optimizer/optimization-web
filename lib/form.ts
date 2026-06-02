@@ -176,8 +176,12 @@ const ruleBuilderFromRules = (
 
 /**
  * Rebuilds editable form state from a persisted run summary, so opening a run by
- * runId shows what was optimized on the left. The runner models / testsPerPrompt
- * aren't persisted on the entity, so those fall back to defaults.
+ * runId shows what was optimized on the left.
+ *
+ * The entity doesn't store evaluationModels/testsPerPrompt directly, but we can
+ * derive them: rankings carry evaluationModel per entry → extract the unique set.
+ * If rankings have no model info, fall back to dividing totalEvaluations by
+ * totalGeneratedPrompts to get the effective testsPerPrompt count.
  */
 export const formFromRun = (run: RunSummary): FormState => {
   const criteria =
@@ -185,11 +189,24 @@ export const formFromRun = (run: RunSummary): FormState => {
       ? run.optimizationCriteria.map((c) => ({ type: c.type, weight: c.weight }))
       : DEFAULT_FORM_STATE.criteria;
   const ev = run.evaluation;
+
+  // Derive model config from ranking entries (each stores evaluationModel).
+  const rankingModels = (run.rankings ?? [])
+    .map((r) => r.evaluationModel)
+    .filter((m): m is string => typeof m === "string" && m.length > 0);
+  const evaluationModels = [...new Set(rankingModels)];
+
+  // If rankings carried no model info, compute effective test count from totals.
+  const testsPerPrompt =
+    evaluationModels.length === 0 && run.totalGeneratedPrompts > 0
+      ? Math.max(1, Math.round(run.totalEvaluations / run.totalGeneratedPrompts))
+      : null;
+
   return {
     inputPrompt: run.inputPrompt ?? "",
     totalPrompts: run.totalGeneratedPrompts || DEFAULT_FORM_STATE.totalPrompts,
-    evaluationModels: [],
-    testsPerPrompt: null,
+    evaluationModels,
+    testsPerPrompt,
     criteria,
     evaluation: {
       type: ev?.type ?? "plain_explanation",
