@@ -3,9 +3,14 @@ import type {
   StartOptimizationResponse,
 } from "./types";
 
-const USER_ID =
-  (typeof process !== "undefined" && process.env.NEXT_PUBLIC_USER_ID) ||
-  "anonymous";
+import { getToken } from "./auth";
+
+const authHeaders = (): Record<string, string> => {
+  const token = getToken();
+  return token
+    ? { Authorization: `Bearer ${token}` }
+    : { "x-user-id": "anonymous" };
+};
 
 /**
  * POST /optimization/start
@@ -18,7 +23,7 @@ export const startOptimization = async (
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      "x-user-id": USER_ID,
+      ...authHeaders(),
     },
     body: JSON.stringify(dto),
   });
@@ -29,12 +34,16 @@ export const startOptimization = async (
     );
   }
   return (await res.json()) as StartOptimizationResponse;
-}
+};
 
 /**
  * Build a same-origin URL for SSE. The gateway proxy in `next.config.ts`
  * maps `/api/*` to the upstream gateway.
+ * The token is passed as a query param because EventSource does not support
+ * custom headers.
  */
 export const sseUrl = (runId: string): string => {
-  return `/api/optimization/${runId}/events`;
-}
+  const token = getToken();
+  const base = `/api/optimization/${runId}/events`;
+  return token ? `${base}?token=${encodeURIComponent(token)}` : base;
+};

@@ -18,8 +18,8 @@ interface Props {
 }
 
 export function ConfigPanel({ state, setState, onStart, running }: Props) {
-  const totalEvaluations =
-    state.totalPrompts * Math.max(1, state.evaluationModels.length);
+  const runCount = state.evaluationModels.length || state.testsPerPrompt || 1;
+  const totalEvaluations = state.totalPrompts * Math.max(1, runCount);
   const estCost = totalEvaluations * 0.008;
   const estTimeSec = Math.max(2, Math.round(totalEvaluations * 0.4));
 
@@ -30,25 +30,36 @@ export function ConfigPanel({ state, setState, onStart, running }: Props) {
         Configure, submit, watch it race itself.
       </p>
 
+      {/* 01 */}
       <PromptInput
         value={state.inputPrompt}
         onChange={(v) => setState((s) => ({ ...s, inputPrompt: v }))}
       />
+      {/* 02 */}
       <EvaluationConfig
         value={state.evaluation}
         onChange={(v) => setState((s) => ({ ...s, evaluation: v }))}
       />
+      {/* 03 */}
+      <VariantsSlider
+        value={state.totalPrompts}
+        onChange={(v) => setState((s) => ({ ...s, totalPrompts: v }))}
+      />
+      {/* 04 */}
       <CriteriaWeights
         value={state.criteria}
         onChange={(v) => setState((s) => ({ ...s, criteria: v }))}
       />
+      {/* 05 */}
       <ModelPicker
-        value={state.evaluationModels}
-        onChange={(v) => setState((s) => ({ ...s, evaluationModels: v }))}
-      />
-      <VariantsSlider
-        value={state.totalPrompts}
-        onChange={(v) => setState((s) => ({ ...s, totalPrompts: v }))}
+        models={state.evaluationModels}
+        onModelsChange={(v) =>
+          setState((s) => ({ ...s, evaluationModels: v }))
+        }
+        testsPerPrompt={state.testsPerPrompt}
+        onTestsChange={(v) =>
+          setState((s) => ({ ...s, testsPerPrompt: v }))
+        }
       />
       <SubmitCard
         totalEvaluations={totalEvaluations}

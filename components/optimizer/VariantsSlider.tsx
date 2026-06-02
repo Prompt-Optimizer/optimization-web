@@ -9,7 +9,7 @@ interface Props {
 
 export function VariantsSlider({ value, onChange }: Props) {
   return (
-    <Group index="05" title="variants" meta={`${value} prompts`}>
+    <Group index="03" title="variants" meta={`${value} prompts`}>
       <input
         type="range"
         className="slider"

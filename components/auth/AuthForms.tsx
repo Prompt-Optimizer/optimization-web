@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { type FormEvent, useState } from "react";
 
+import { signIn, signUp } from "@/lib/auth";
 import styles from "./auth.module.css";
 
 type Mode = "signin" | "signup";
@@ -20,14 +21,39 @@ export function AuthForms() {
   const [mode, setMode] = useState<Mode>("signin");
   const [pwd, setPwd] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const router = useRouter();
+
+  const switchMode = (next: Mode) => {
+    setMode(next);
+    setError(null);
+  };
 
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setSubmitting(true);
-    // TODO: wire to auth service POST /auth/login or /auth/signup
-    await new Promise((r) => setTimeout(r, 700));
-    router.push("/dashboard");
+    setError(null);
+    const data = new FormData(e.currentTarget);
+    try {
+      if (mode === "signin") {
+        await signIn({
+          email: data.get("email") as string,
+          password: data.get("password") as string,
+        });
+      } else {
+        await signUp({
+          email: data.get("email") as string,
+          password: data.get("password") as string,
+          firstName: data.get("firstName") as string,
+          lastName: data.get("lastName") as string,
+        });
+      }
+      router.push("/dashboard");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Something went wrong.");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const strength = passwordStrength(pwd);
@@ -40,7 +66,7 @@ export function AuthForms() {
           role="tab"
           aria-selected={mode === "signin"}
           className={`${styles.tab}${mode === "signin" ? ` ${styles.tabActive}` : ""}`}
-          onClick={() => setMode("signin")}
+          onClick={() => switchMode("signin")}
         >
           sign in
         </button>
@@ -49,7 +75,7 @@ export function AuthForms() {
           role="tab"
           aria-selected={mode === "signup"}
           className={`${styles.tab}${mode === "signup" ? ` ${styles.tabActive}` : ""}`}
-          onClick={() => setMode("signup")}
+          onClick={() => switchMode("signup")}
         >
           create account
         </button>
@@ -66,6 +92,7 @@ export function AuthForms() {
               <input
                 className="input"
                 type="email"
+                name="email"
                 placeholder="you@team.dev"
                 autoComplete="email"
                 required
@@ -93,6 +120,7 @@ export function AuthForms() {
               <input
                 className="input"
                 type="password"
+                name="password"
                 placeholder="••••••••"
                 autoComplete="current-password"
                 required
@@ -101,6 +129,7 @@ export function AuthForms() {
             <label className="check">
               <input type="checkbox" /> keep me signed in for 30 days
             </label>
+            {error && <p className={styles.error}>{error}</p>}
             <button
               type="submit"
               className="btn btn--primary"
@@ -120,22 +149,29 @@ export function AuthForms() {
             <div className={styles.row2}>
               <div className="field">
                 <label className="field__label">first name</label>
-                <input className="input" placeholder="Olena" />
+                <input className="input" name="firstName" placeholder="Olena" />
               </div>
               <div className="field">
                 <label className="field__label">last name</label>
-                <input className="input" placeholder="Koval" />
+                <input className="input" name="lastName" placeholder="Koval" />
               </div>
             </div>
             <div className="field">
               <label className="field__label">work email</label>
-              <input className="input" type="email" placeholder="you@team.dev" required />
+              <input
+                className="input"
+                type="email"
+                name="email"
+                placeholder="you@team.dev"
+                required
+              />
             </div>
             <div className="field">
               <label className="field__label">password</label>
               <input
                 className="input"
                 type="password"
+                name="password"
                 placeholder="••••••••"
                 value={pwd}
                 onChange={(e) => setPwd(e.target.value)}
@@ -164,6 +200,7 @@ export function AuthForms() {
                 .
               </span>
             </label>
+            {error && <p className={styles.error}>{error}</p>}
             <button
               type="submit"
               className="btn btn--primary"
@@ -180,12 +217,6 @@ export function AuthForms() {
 
       <div className={styles.oauth}>
         <button className="btn" type="button">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-            <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.1.79-.25.79-.55v-2.18c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.27-1.68-1.27-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.02 1.76 2.68 1.25 3.34.95.1-.74.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.7 0-1.26.45-2.29 1.18-3.1-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.18 1.18.92-.26 1.91-.39 2.9-.39s1.98.13 2.9.39c2.21-1.49 3.18-1.18 3.18-1.18.62 1.58.23 2.75.11 3.04.74.81 1.18 1.84 1.18 3.1 0 4.43-2.7 5.41-5.27 5.69.41.36.78 1.07.78 2.15v3.18c0 .3.21.66.8.55C20.21 21.38 23.5 17.08 23.5 12 23.5 5.65 18.35.5 12 .5z" />
-          </svg>
-          GitHub
-        </button>
-        <button className="btn" type="button">
           <svg width="14" height="14" viewBox="0 0 24 24">
             <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.55-.2-2.27H12v4.51h6.47a5.53 5.53 0 0 1-2.4 3.63v3.02h3.88c2.27-2.1 3.54-5.18 3.54-8.89z" />
             <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.02c-1.08.72-2.45 1.16-4.05 1.16-3.13 0-5.78-2.11-6.73-4.96H1.27v3.13A11.99 11.99 0 0 0 12 24z" />
@@ -200,28 +231,19 @@ export function AuthForms() {
         {mode === "signin" ? (
           <>
             new here?{" "}
-            <a href="#" onClick={(e) => { e.preventDefault(); setMode("signup"); }}>
+            <a href="#" onClick={(e) => { e.preventDefault(); switchMode("signup"); }}>
               create an account →
             </a>
           </>
         ) : (
           <>
             already have one?{" "}
-            <a href="#" onClick={(e) => { e.preventDefault(); setMode("signin"); }}>
+            <a href="#" onClick={(e) => { e.preventDefault(); switchMode("signin"); }}>
               sign in →
             </a>
           </>
         )}
       </div>
-
-      <p className={styles.legal}>
-        By continuing you agree to bring your own provider keys; we do not
-        forward any keys to third parties.{" "}
-        <a href="#" className="link" style={{ fontSize: 11 }} onClick={(e) => e.preventDefault()}>
-          security
-        </a>
-        .
-      </p>
     </div>
   );
 }

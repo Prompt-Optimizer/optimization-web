@@ -4,7 +4,7 @@ import styles from "./optimizer.module.css";
 
 interface Props {
   index?: string;
-  title: string;
+  title: ReactNode;
   meta?: ReactNode;
   children: ReactNode;
 }

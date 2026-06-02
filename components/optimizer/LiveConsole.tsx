@@ -26,7 +26,7 @@ export function LiveConsole({ lines }: Props) {
   return (
     <div className={styles.console}>
       <div className={styles.consoleHead}>
-        <span>events · sse</span>
+        <span>events</span>
         <span>{lines.length} events</span>
       </div>
       <div ref={bodyRef} className={styles.consoleBody}>

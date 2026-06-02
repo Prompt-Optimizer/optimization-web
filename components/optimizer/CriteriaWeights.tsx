@@ -2,6 +2,7 @@
 
 import { CRITERIA } from "@/lib/constants";
 import { type CriterionDraft, normalizeWeights } from "@/lib/form";
+import type { CriterionType } from "@/lib/types";
 
 import { Group } from "./Group";
 import styles from "./optimizer.module.css";
@@ -11,17 +12,25 @@ interface Props {
   onChange: (next: CriterionDraft[]) => void;
 }
 
+const PRESETS: Array<{ label: string; weights: Record<CriterionType, number> }> = [
+  { label: "quality", weights: { quality: 0.70, speed: 0.15, cost: 0.10, token_usage: 0.05 } },
+  { label: "speed",   weights: { quality: 0.35, speed: 0.45, cost: 0.15, token_usage: 0.05 } },
+  { label: "cost",    weights: { quality: 0.35, speed: 0.15, cost: 0.45, token_usage: 0.05 } },
+];
+
 export function CriteriaWeights({ value, onChange }: Props) {
   const sum = value.reduce((a, c) => a + c.weight, 0);
   const isOk = Math.abs(sum - 1) < 0.001;
 
-  const update = (i: number, weight: number) => {
+  const applyPreset = (weights: Record<CriterionType, number>) =>
+    onChange(value.map((c) => ({ ...c, weight: weights[c.type] ?? 0 })));
+
+  const update = (i: number, weight: number) =>
     onChange(value.map((c, idx) => (idx === i ? { ...c, weight } : c)));
-  };
 
   return (
     <Group
-      index="03"
+      index="04"
       title="criteria · weights"
       meta={
         <span style={{ color: isOk ? "var(--accent)" : "var(--err)" }}>
@@ -29,6 +38,19 @@ export function CriteriaWeights({ value, onChange }: Props) {
         </span>
       }
     >
+      <div className={styles.presetRow}>
+        {PRESETS.map((p) => (
+          <button
+            key={p.label}
+            type="button"
+            className={styles.presetBtn}
+            onClick={() => applyPreset(p.weights)}
+          >
+            {p.label}
+          </button>
+        ))}
+      </div>
+
       <div>
         {value.map((c, i) => {
           const meta = CRITERIA.find((m) => m.id === c.type)!;

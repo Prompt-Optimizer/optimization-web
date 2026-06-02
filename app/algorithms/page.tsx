@@ -6,7 +6,7 @@ import styles from "@/components/algorithms/algorithms.module.css";
 export const metadata = {
   title: "Algorithms — Prompt Optimizer",
   description:
-    "How the optimizer decides who wins: TOPSIS, EDAS, WASPAS, combined ranking, and disagreement penalty.",
+    "How the optimizer decides who wins: TOPSIS, EDAS, WASPAS, combined ranking, and quality penalty.",
 };
 
 const SIDE_GROUPS = [
@@ -22,7 +22,6 @@ const SIDE_GROUPS = [
     title: "generation",
     items: [
       { id: "strategies", label: "Strategies" },
-      { id: "temperature", label: "Temperature & diversity" },
     ],
   },
   {
@@ -42,7 +41,7 @@ const SIDE_GROUPS = [
       { id: "edas", label: "EDAS" },
       { id: "waspas", label: "WASPAS" },
       { id: "combined", label: "Combined score" },
-      { id: "penalty", label: "Disagreement penalty" },
+      { id: "penalty", label: "Quality penalty" },
     ],
   },
   {
@@ -65,7 +64,7 @@ const TOC_ITEMS = [
   { id: "edas", label: "EDAS" },
   { id: "waspas", label: "WASPAS" },
   { id: "combined", label: "Combined" },
-  { id: "penalty", label: "Penalty" },
+  { id: "penalty", label: "Quality penalty" },
   { id: "models", label: "Models" },
 ];
 
@@ -273,15 +272,6 @@ export default function AlgorithmsPage() {
               </div>
             ))}
           </div>
-
-          <h2 id="temperature">Temperature &amp; diversity</h2>
-          <p>
-            Generator calls run at <code>temperature=0.8</code> with a
-            per-variant seed perturbation so repeated requests of the same
-            prompt produce different — but still topical — candidates.
-            Placeholder values; real defaults live in{" "}
-            <code>generation/services/strategies/*</code>.
-          </p>
 
           <h2 id="hard-output">
             Evaluation · <code>hard_output</code>
@@ -521,8 +511,9 @@ export default function AlgorithmsPage() {
 
           <h2 id="combined">Combined score</h2>
           <p>
-            The three algorithms each yield a ranking. We average them, then
-            subtract a disagreement penalty (below). The result is{" "}
+            The three algorithms each produce a score in <code>[0, 1]</code>.
+            We average them into a combined score, then multiply by the quality
+            penalty (below). The result is{" "}
             <code>mcdmScores.final</code>, surfaced everywhere in the UI.
           </p>
           <div className={styles.formula}>
@@ -534,26 +525,44 @@ export default function AlgorithmsPage() {
             <span className="op">)</span> <span className="op">/</span> 3
             <br />
             <span className="var">finalᵢ</span> <span className="op">=</span>{" "}
-            <span className="var">combinedᵢ</span> <span className="op">−</span>{" "}
+            <span className="var">combinedᵢ</span> <span className="op">×</span>{" "}
             <span className="var">penaltyᵢ</span>
           </div>
 
-          <h2 id="penalty">Disagreement penalty</h2>
+          <h2 id="penalty">Quality penalty</h2>
           <p>
-            When TOPSIS, EDAS, and WASPAS disagree about a candidate&apos;s
-            rank, we trust the result less. The penalty is the standard
-            deviation of the three scores, scaled by a constant. A candidate
-            that all three algorithms love takes no penalty; a candidate the
-            algorithms can&apos;t agree on loses some confidence.
+            A candidate whose raw quality falls below the threshold{" "}
+            <code>θ</code> is penalised proportionally — its combined score is
+            scaled down rather than zeroed out. Above the threshold the
+            multiplier is 1 and the score is unaffected.
           </p>
           <div className={styles.formula}>
-            <span className="var">penaltyᵢ</span> <span className="op">=</span>{" "}
-            <span className="var">κ</span> · σ<span className="op">(</span>
-            <span className="var">topsisᵢ</span>,{" "}
-            <span className="var">edasᵢ</span>,{" "}
-            <span className="var">waspasᵢ</span>
-            <span className="op">)</span>{" "}
-            <span className="lbl">{"// κ ≈ 0.15"}</span>
+            <span className="var">penaltyᵢ</span>{" "}
+            <span className="op">=</span>{" "}
+            <span className="op">{"{"}</span>
+            <br />
+            {"  "}1.0
+            <span className="lbl">
+              {"  // qualityᵢ ≥ θ"}
+            </span>
+            <br />
+            {"  "}
+            <span className="var">α</span>{" "}
+            <span className="op">×</span>{" "}
+            <span className="op">(</span>
+            <span className="var">qualityᵢ</span>{" "}
+            <span className="op">/</span>{" "}
+            <span className="var">θ</span>
+            <span className="op">)</span>
+            <span className="lbl">
+              {"  // qualityᵢ < θ"}
+            </span>
+            <br />
+            <span className="op">{"}"}</span>
+            {"  "}
+            <span className="lbl">
+              {"// θ = 0.6  α = 0.8  (env: MCDM_QUALITY_THRESHOLD, MCDM_PENALTY_SEVERITY)"}
+            </span>
           </div>
 
           <div className={styles.callout}>
@@ -561,7 +570,8 @@ export default function AlgorithmsPage() {
             known failure mode. TOPSIS is sensitive to outliers; EDAS struggles
             with sparse matrices; WASPAS over-rewards balanced mediocrity.
             Averaging them turns each method&apos;s bias into the others&apos;
-            check.
+            check. The quality penalty then filters out candidates that are fast
+            and cheap but simply not good enough.
           </div>
 
           <h2 id="costing">Token cost</h2>
@@ -593,15 +603,24 @@ export default function AlgorithmsPage() {
             </thead>
             <tbody>
               {[
-                ["gpt-5", "openai", "GPT-5"],
-                ["gpt-5-mini", "openai", "GPT-5 Mini"],
-                ["gpt-4.1", "openai", "GPT-4.1"],
-                ["gpt-4o", "openai", "GPT-4o"],
-                ["claude-opus-4-7", "anthropic", "Claude Opus 4.7"],
-                ["claude-sonnet-4-6", "anthropic", "Claude Sonnet 4.6"],
+                ["gpt-5.5",          "openai",    "GPT-5.5"],
+                ["gpt-5.4-mini",     "openai",    "GPT-5.4 Mini"],
+                ["gpt-5.4-nano",     "openai",    "GPT-5.4 Nano"],
+                ["gpt-5",            "openai",    "GPT-5"],
+                ["gpt-5-mini",       "openai",    "GPT-5 Mini"],
+                ["gpt-4.1",          "openai",    "GPT-4.1"],
+                ["gpt-4.1-mini",     "openai",    "GPT-4.1 Mini"],
+                ["gpt-4.1-nano",     "openai",    "GPT-4.1 Nano"],
+                ["gpt-4o",           "openai",    "GPT-4o"],
+                ["gpt-4o-mini",      "openai",    "GPT-4o Mini"],
+                ["claude-opus-4-7",  "anthropic", "Claude Opus 4.7"],
+                ["claude-sonnet-4-6","anthropic", "Claude Sonnet 4.6"],
+                ["claude-sonnet-4-5","anthropic", "Claude Sonnet 4.5"],
                 ["claude-haiku-4-5", "anthropic", "Claude Haiku 4.5"],
-                ["gemini-2.5-pro", "gemini", "Gemini 2.5 Pro"],
-                ["gemini-2.5-flash", "gemini", "Gemini 2.5 Flash"],
+                ["gemini-2.5-pro",   "gemini",    "Gemini 2.5 Pro"],
+                ["gemini-2.5-flash", "gemini",    "Gemini 2.5 Flash"],
+                ["gemini-2.5-flash-lite","gemini","Gemini 2.5 Flash-Lite"],
+                ["gemini-2.0-flash", "gemini",    "Gemini 2.0 Flash"],
               ].map(([id, prov, name]) => (
                 <tr key={id}>
                   <td>{id}</td>
@@ -609,12 +628,6 @@ export default function AlgorithmsPage() {
                   <td>{name}</td>
                 </tr>
               ))}
-              <tr>
-                <td colSpan={3} className="faint" style={{ paddingTop: 14 }}>
-                  …full list in{" "}
-                  <code>common-lib/src/models/supported-models.ts</code>
-                </td>
-              </tr>
             </tbody>
           </table>
         </main>

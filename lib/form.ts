@@ -11,11 +11,27 @@ export interface CriterionDraft {
   weight: number;
 }
 
+export interface RuleBuilderState {
+  keywords: { enabled: boolean; values: string };
+  bannedWords: { enabled: boolean; values: string };
+  minLength: { enabled: boolean; value: string };
+  maxLength: { enabled: boolean; value: string };
+  custom: Array<{ id: number; name: string; description: string }>;
+}
+
+export const EMPTY_RULE_BUILDER: RuleBuilderState = {
+  keywords: { enabled: false, values: "" },
+  bannedWords: { enabled: false, values: "" },
+  minLength: { enabled: false, value: "" },
+  maxLength: { enabled: false, value: "" },
+  custom: [],
+};
+
 export interface EvaluationDraft {
   type: EvaluationType;
   description: string;
   expectedOutput: string;
-  rulesRaw: string;
+  rulesBuilder: RuleBuilderState;
 }
 
 export interface FormState {
@@ -28,20 +44,18 @@ export interface FormState {
 }
 
 export const DEFAULT_FORM_STATE: FormState = {
-  inputPrompt:
-    "Given a customer support email, classify it into one of {billing, account, technical, refund, other} and explain why in one sentence.",
+  inputPrompt: "",
   totalPrompts: 8,
-  evaluationModels: ["gpt-4.1-mini", "claude-haiku-4-5", "gemini-2.5-flash"],
+  evaluationModels: [],
   testsPerPrompt: null,
   criteria: (Object.keys(DEFAULT_CRITERIA_WEIGHTS) as CriterionType[]).map(
     (id) => ({ type: id, weight: DEFAULT_CRITERIA_WEIGHTS[id] }),
   ),
   evaluation: {
     type: "plain_explanation",
-    description:
-      "A short, decisive label followed by a one-sentence justification grounded in the email text.",
+    description: "",
     expectedOutput: "",
-    rulesRaw: '{\n  "required": ["label", "reason"]\n}',
+    rulesBuilder: EMPTY_RULE_BUILDER,
   },
 };
 
@@ -50,13 +64,6 @@ export interface BuildResult {
   errors: string[];
 }
 
-/**
- * Mirrors StartOptimizationDto validation from optimization-gateway:
- *  - inputPrompt min 20 chars
- *  - weights must sum to 1.0
- *  - evaluation payload depends on type
- *  - evaluationModels XOR testsPerPrompt
- */
 export const buildStartDto = (state: FormState): BuildResult => {
   const errors: string[] = [];
 
@@ -81,11 +88,29 @@ export const buildStartDto = (state: FormState): BuildResult => {
     }
     evalCfg.expectedOutput = state.evaluation.expectedOutput;
   } else {
-    try {
-      evalCfg.rules = JSON.parse(state.evaluation.rulesRaw || "{}");
-    } catch {
-      errors.push("evaluation.rules must be valid JSON");
+    const rb = state.evaluation.rulesBuilder;
+    const rules: Record<string, unknown> = {};
+    if (rb.keywords.enabled && rb.keywords.values.trim()) {
+      rules.keywords = rb.keywords.values.split(",").map((s) => s.trim()).filter(Boolean);
     }
+    if (rb.bannedWords.enabled && rb.bannedWords.values.trim()) {
+      rules.bannedWords = rb.bannedWords.values.split(",").map((s) => s.trim()).filter(Boolean);
+    }
+    if (rb.minLength.enabled && rb.minLength.value.trim()) {
+      const n = Number(rb.minLength.value);
+      if (!isNaN(n)) rules.minLength = n;
+    }
+    if (rb.maxLength.enabled && rb.maxLength.value.trim()) {
+      const n = Number(rb.maxLength.value);
+      if (!isNaN(n)) rules.maxLength = n;
+    }
+    for (const c of rb.custom) {
+      if (c.name.trim()) rules[c.name.trim()] = c.description.trim();
+    }
+    if (Object.keys(rules).length === 0) {
+      errors.push("param_builder requires at least one rule");
+    }
+    evalCfg.rules = rules;
   }
 
   const dto: StartOptimizationDto = {
@@ -104,7 +129,7 @@ export const buildStartDto = (state: FormState): BuildResult => {
   }
 
   return { dto, errors };
-}
+};
 
 export const normalizeWeights = (criteria: CriterionDraft[]): CriterionDraft[] => {
   const sum = criteria.reduce((a, c) => a + c.weight, 0) || 1;
@@ -112,4 +137,4 @@ export const normalizeWeights = (criteria: CriterionDraft[]): CriterionDraft[] =
     ...c,
     weight: +(c.weight / sum).toFixed(4),
   }));
-}
+};
