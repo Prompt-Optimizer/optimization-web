@@ -24,6 +24,7 @@ export const simulateRun = (
   const variants = Array.from({ length: total }, (_, i) => {
     const m = evalModels[i % evalModels.length];
     return {
+      testId: `t_${(i + 1).toString().padStart(2, "0")}`,
       promptId: `p_${(i + 1).toString().padStart(2, "0")}`,
       generatedPrompt:
         "You are a careful, terse assistant. " +
@@ -47,6 +48,7 @@ export const simulateRun = (
       type: "prompt_generated",
       data: {
         runId,
+        testId: v.testId,
         promptId: v.promptId,
         generatedPrompt: v.generatedPrompt,
         model: v.model,
@@ -76,6 +78,7 @@ export const simulateRun = (
         type: "prompt_evaluated",
         data: {
           runId,
+          testId: v.testId,
           promptId: v.promptId,
           evaluationModel: v.evaluationModel,
           quality: +(0.6 + Math.random() * 0.39).toFixed(3),

@@ -54,6 +54,7 @@ export interface EventMetadata {
 
 export interface PromptGeneratedEvent {
   runId: string;
+  testId: string;
   promptId: string;
   generatedPrompt: string;
   model: string;
@@ -63,6 +64,7 @@ export interface PromptGeneratedEvent {
 
 export interface PromptEvaluatedEvent {
   runId: string;
+  testId: string;
   promptId: string;
   evaluationModel?: string;
   /** 0..1 */
@@ -137,6 +139,7 @@ export interface CostMetricsData {
 }
 
 export interface PromptResultEntity {
+  test_id: string;
   prompt_id: string;
   run_id: string;
   user_id: string;
@@ -157,7 +160,7 @@ export interface OptimizationMetrics {
 }
 
 export interface RankingEntry {
-  promptId: string;
+  testId: string;
   evaluationModel?: string;
   score: number;
 }
@@ -166,7 +169,7 @@ export interface RankingEntry {
 export interface OptimizationResultResponse {
   runId: string;
   status: OptimizationStatus;
-  bestPromptId?: string;
+  bestTestId?: string;
   metrics?: OptimizationMetrics;
   prompts: PromptResultEntity[];
   pagination: Pagination;
@@ -180,7 +183,7 @@ export interface RunSummary {
   inputPrompt?: string;
   totalGeneratedPrompts: number;
   totalEvaluations: number;
-  bestPromptId?: string;
+  bestTestId?: string;
   metrics?: OptimizationMetrics;
   rankings?: RankingEntry[];
   /** Full run config the gateway persists — used to repopulate the locked form. */

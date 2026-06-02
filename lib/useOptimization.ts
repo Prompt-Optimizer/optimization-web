@@ -97,9 +97,8 @@ const reducer = (state: RunState, action: Action): RunState => {
       const evt = action.evt;
       if (evt.type === "prompt_generated") {
         const { data } = evt;
-        const key = candidateKey(data.promptId, data.evaluationModel);
         const prev =
-          state.candidates[key] || { promptId: key, cost: 0 };
+          state.candidates[data.testId] || { promptId: data.testId, cost: 0 };
         const cand: Candidate = {
           ...prev,
           model: data.evaluationModel ?? data.model,
@@ -112,7 +111,7 @@ const reducer = (state: RunState, action: Action): RunState => {
         };
         return {
           ...state,
-          candidates: { ...state.candidates, [key]: cand },
+          candidates: { ...state.candidates, [data.testId]: cand },
           counters: {
             generated: state.counters.generated + 1,
             evaluated: state.counters.evaluated,
@@ -122,14 +121,13 @@ const reducer = (state: RunState, action: Action): RunState => {
       }
       if (evt.type === "prompt_evaluated") {
         const { data } = evt;
-        const key = candidateKey(data.promptId, data.evaluationModel);
         const prev =
-          state.candidates[key] || { promptId: key, cost: 0 };
+          state.candidates[data.testId] || { promptId: data.testId, cost: 0 };
         return {
           ...state,
           candidates: {
             ...state.candidates,
-            [key]: {
+            [data.testId]: {
               ...prev,
               quality: data.quality,
               score: data.quality,
@@ -185,9 +183,6 @@ interface Options {
   onRunIdChange?: (runId: string) => void;
 }
 
-const candidateKey = (promptId: string, evaluationModel?: string): string =>
-  evaluationModel ? `${promptId}__${evaluationModel}` : promptId;
-
 const phaseCost = (m?: { cost: number }): number => m?.cost ?? 0;
 const phaseDuration = (m?: { execution_time_ms: number }): number =>
   m?.execution_time_ms ?? 0;
@@ -211,7 +206,7 @@ const candidateFromResult = (
     phaseDuration(p.run_metrics) +
     phaseDuration(p.scoring_metrics);
   return {
-    promptId: candidateKey(p.prompt_id, p.evaluation_model),
+    promptId: p.test_id,
     model: p.evaluation_model,
     prompt: p.generated_prompt,
     actualOutput: p.actual_output,
@@ -245,16 +240,16 @@ const fromHydration = (
   let generated = 0;
   let evaluated = 0;
   for (const p of r.prompts) {
-    const key = candidateKey(p.prompt_id, p.evaluation_model);
-    candidates[key] = candidateFromResult(p);
+    candidates[p.test_id] = candidateFromResult(p);
     if (p.generated_prompt) generated++;
     if (typeof p.score === "number" || typeof p.quality === "number") evaluated++;
-    cost += candidates[key].cost;
+    cost += candidates[p.test_id].cost;
   }
   return {
     candidates,
     counters: { generated, evaluated, cost },
-    totalExpected: s.totalEvaluations || s.totalGeneratedPrompts,
+    // total events = generation events + evaluation events
+    totalExpected: (s.totalGeneratedPrompts || 0) + (s.totalEvaluations || s.totalGeneratedPrompts || 0),
     status: computeRunStatus(s),
   };
 };
@@ -346,7 +341,7 @@ export function useOptimization(options: Options = {}): UseOptimization {
         if (e.type === "completed" || e.type === "failed") {
           done = true;
           es?.close();
-          // Pull the authoritative final ranking (mcdm score + bestPromptId)
+          // Pull the authoritative final ranking (mcdm score + bestTestId)
           // that the aggregator persisted before emitting `completed`.
           // Skip for the simulator — its runId isn't real.
           if (e.type === "completed" && !usedSim) {
@@ -384,12 +379,14 @@ export function useOptimization(options: Options = {}): UseOptimization {
         }
       };
       es.onerror = () => {
-        // Stream ended after completion, or a transient drop the browser will
-        // retry on its own — only treat a never-opened connection as a failure.
         if (done) {
+          // Run finished — backend closed the stream. Stop the EventSource so
+          // the browser doesn't keep reconnecting after completion.
           es?.close();
           return;
         }
+        // A transient drop on an open connection: the browser retries on its own.
+        // A never-opened connection: fall back to the simulator.
         if (opened) return;
         fallbackToSim("sse connection failed");
       };
@@ -462,9 +459,14 @@ export function useOptimization(options: Options = {}): UseOptimization {
       log(`<span class="text-err">✗ ${errors.join(", ")}</span>`);
       return;
     }
-    const totalExpected =
-      (dto.totalPrompts || 8) *
-      Math.max(1, (dto.evaluationModels || []).length || 1);
+    const totalPrompts = dto.totalPrompts || 8;
+    // generation fires once per unique prompt; evaluation fires once per
+    // prompt × model — so total events = prompts + prompts × modelsCount.
+    const modelsCount = Math.max(
+      1,
+      (dto.evaluationModels?.length ?? 0) || (dto.testsPerPrompt ?? 1),
+    );
+    const totalExpected = totalPrompts * (1 + modelsCount);
     dispatch({ kind: "reset", totalExpected });
     dispatch({ kind: "status", status: "starting" });
 

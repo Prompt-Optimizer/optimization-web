@@ -33,11 +33,7 @@ function timeAgo(iso: string): string {
 
 function bestScore(r: RunSummary): number | null {
   if (!r.rankings || r.rankings.length === 0) return null;
-  if (r.bestPromptId) {
-    const found = r.rankings.find((x) => x.promptId === r.bestPromptId);
-    if (found) return found.score;
-  }
-  return Math.max(...r.rankings.map((x) => x.score));
+  return r.rankings[0].score;
 }
 
 function pageWindow(current: number, totalPages: number): (number | "…")[] {
@@ -161,7 +157,7 @@ export function RunsDashboard() {
                   <span className="chip">{r.evaluation?.type ?? "—"}</span>
                 </span>
                 <span className={styles.hideSm}>
-                  {r.totalGeneratedPrompts} / {r.totalEvaluations}
+                  {r.totalGeneratedPrompts}
                 </span>
                 <span className={styles.hideSm}>{timeAgo(r.createdAt)}</span>
                 <span className={styles.num}>

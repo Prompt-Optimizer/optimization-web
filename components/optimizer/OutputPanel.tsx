@@ -37,7 +37,7 @@ export function OutputPanel({
       : Math.min(
           0.99,
           (counters.generated + counters.evaluated) /
-            Math.max(1, totalExpected * 2),
+            Math.max(1, totalExpected),
         );
 
   const modelCount = new Set(
