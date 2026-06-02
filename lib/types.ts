@@ -102,6 +102,90 @@ export type RunStatus =
   | "completed"
   | "failed";
 
+/** Mirrors gateway /optimization/:runId/status. */
+export interface OptimizationStatusResponse {
+  runId: string;
+  status: OptimizationStatus;
+  totalGeneratedPrompts: number;
+  totalEvaluations: number;
+  processedCount: number;
+}
+
+export interface Pagination {
+  page: number;
+  limit: number;
+  total: number;
+}
+
+export interface TokenUsageData {
+  input: number;
+  output: number;
+  cachedInput: number;
+}
+
+export interface CostMetricsData {
+  tokenUsage: TokenUsageData;
+  cost: number;
+  executionTimeMs: number;
+}
+
+export interface PromptResultEntity {
+  promptId: string;
+  runId: string;
+  userId: string;
+  generatedPrompt: string;
+  evaluationModel?: string;
+  actualOutput?: string;
+  quality?: number;
+  score?: number;
+  generationMetrics: CostMetricsData;
+  runMetrics?: CostMetricsData;
+  scoringMetrics?: CostMetricsData;
+}
+
+export interface OptimizationMetrics {
+  totalCost: number;
+  totalDurationMs: number;
+  totalTokens?: number;
+}
+
+export interface RankingEntry {
+  promptId: string;
+  score: number;
+}
+
+/** Mirrors gateway /optimization/:runId/result. */
+export interface OptimizationResultResponse {
+  runId: string;
+  status: OptimizationStatus;
+  bestPromptId?: string;
+  metrics?: OptimizationMetrics;
+  prompts: PromptResultEntity[];
+  pagination: Pagination;
+}
+
+/** Run summary returned by /optimization/runs. */
+export interface RunSummary {
+  runId: string;
+  userId: string;
+  status: OptimizationStatus;
+  inputPrompt?: string;
+  totalGeneratedPrompts: number;
+  totalEvaluations: number;
+  bestPromptId?: string;
+  metrics?: OptimizationMetrics;
+  rankings?: RankingEntry[];
+  evaluation: { type: EvaluationType };
+  /** ISO timestamp from Mongo `created_at`. */
+  createdAt: string;
+}
+
+/** Mirrors gateway /optimization/runs. */
+export interface ListRunsResponse {
+  runs: RunSummary[];
+  pagination: Pagination;
+}
+
 export interface ConsoleLine {
   id: number;
   ts: string;

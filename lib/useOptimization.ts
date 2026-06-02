@@ -2,12 +2,15 @@
 
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 
-import { sseUrl, startOptimization } from "./api";
+import { getResult, getStatus, sseUrl, startOptimization } from "./api";
 import { DEFAULT_FORM_STATE, buildStartDto, type FormState } from "./form";
 import { simulateRun } from "./simulator";
 import type {
   Candidate,
   ConsoleLine,
+  OptimizationResultResponse,
+  OptimizationStatusResponse,
+  PromptResultEntity,
   RunCounters,
   RunStatus,
   SseEvent,
@@ -31,7 +34,16 @@ type Action =
   | { kind: "event"; evt: SseEvent }
   | { kind: "log"; line: ConsoleLine }
   | { kind: "error"; error: string }
-  | { kind: "markWinner"; promptId: string };
+  | { kind: "markWinner"; promptId: string }
+  | {
+      kind: "hydrate";
+      runId: string;
+      status: RunStatus;
+      counters: RunCounters;
+      candidates: Record<string, Candidate>;
+      totalExpected: number;
+      error: string | null;
+    };
 
 let nextLineId = 0;
 
@@ -55,6 +67,16 @@ const reducer = (state: RunState, action: Action): RunState => {
       return { ...state, error: action.error, status: "failed" };
     case "log":
       return { ...state, console: [...state.console, action.line] };
+    case "hydrate":
+      return {
+        ...state,
+        runId: action.runId,
+        status: action.status,
+        counters: action.counters,
+        candidates: action.candidates,
+        totalExpected: action.totalExpected,
+        error: action.error,
+      };
     case "markWinner": {
       const c = state.candidates[action.promptId];
       if (!c) return state;
@@ -143,13 +165,97 @@ export interface UseOptimization {
   run: RunState;
   start: () => Promise<void>;
   reset: () => void;
+  /** Loads status + result for an existing runId and re-subscribes to SSE if it's still running. */
+  hydrate: (runId: string) => Promise<void>;
+  hydrating: boolean;
 }
 
-export function useOptimization(): UseOptimization {
+interface Options {
+  /** When set, the hook hydrates this runId on first render. */
+  initialRunId?: string | null;
+  /** Called when the runId becomes available (used to sync URL). */
+  onRunIdChange?: (runId: string) => void;
+}
+
+const phaseCost = (m?: { cost: number }): number => m?.cost ?? 0;
+const phaseDuration = (m?: { executionTimeMs: number }): number =>
+  m?.executionTimeMs ?? 0;
+
+const candidateFromResult = (
+  p: PromptResultEntity,
+  bestPromptId: string | undefined,
+): Candidate => {
+  const tokens =
+    (p.generationMetrics?.tokenUsage?.input ?? 0) +
+    (p.generationMetrics?.tokenUsage?.output ?? 0) +
+    (p.runMetrics?.tokenUsage?.input ?? 0) +
+    (p.runMetrics?.tokenUsage?.output ?? 0) +
+    (p.scoringMetrics?.tokenUsage?.input ?? 0) +
+    (p.scoringMetrics?.tokenUsage?.output ?? 0);
+  const cost =
+    phaseCost(p.generationMetrics) +
+    phaseCost(p.runMetrics) +
+    phaseCost(p.scoringMetrics);
+  const latency =
+    phaseDuration(p.generationMetrics) +
+    phaseDuration(p.runMetrics) +
+    phaseDuration(p.scoringMetrics);
+  return {
+    promptId: p.promptId,
+    model: p.evaluationModel,
+    prompt: p.generatedPrompt,
+    quality: p.quality,
+    score: p.score ?? p.quality,
+    cost,
+    latency,
+    tokens: tokens || undefined,
+    winner: p.promptId === bestPromptId,
+  };
+};
+
+const computeRunStatus = (
+  s: OptimizationStatusResponse,
+): RunStatus => {
+  if (s.status === "completed") return "completed";
+  if (s.status === "failed") return "failed";
+  return s.processedCount > 0 ? "streaming" : "starting";
+};
+
+const fromHydration = (
+  s: OptimizationStatusResponse,
+  r: OptimizationResultResponse,
+): {
+  candidates: Record<string, Candidate>;
+  counters: RunCounters;
+  totalExpected: number;
+  status: RunStatus;
+} => {
+  const candidates: Record<string, Candidate> = {};
+  let cost = 0;
+  let generated = 0;
+  let evaluated = 0;
+  for (const p of r.prompts) {
+    candidates[p.promptId] = candidateFromResult(p, r.bestPromptId);
+    if (p.generatedPrompt) generated++;
+    if (typeof p.score === "number" || typeof p.quality === "number") evaluated++;
+    cost += candidates[p.promptId].cost;
+  }
+  return {
+    candidates,
+    counters: { generated, evaluated, cost },
+    totalExpected: s.totalEvaluations || s.totalGeneratedPrompts,
+    status: computeRunStatus(s),
+  };
+};
+
+export function useOptimization(options: Options = {}): UseOptimization {
   const [form, setForm] = useState<FormState>(DEFAULT_FORM_STATE);
   const [run, dispatch] = useReducer(reducer, initial);
+  const [hydrating, setHydrating] = useState(false);
 
   const unsubRef = useRef<(() => void) | null>(null);
+  const onRunIdChangeRef = useRef(options.onRunIdChange);
+  onRunIdChangeRef.current = options.onRunIdChange;
 
   const log = useCallback((html: string) => {
     dispatch({
@@ -179,8 +285,8 @@ export function useOptimization(): UseOptimization {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [run.status]);
 
-  const subscribe = useCallback(
-    (runId: string, dto: StartOptimizationDto) => {
+  const subscribeLive = useCallback(
+    (runId: string, dto?: StartOptimizationDto) => {
       const url = sseUrl(runId);
       let started = false;
       let usedSim = false;
@@ -191,18 +297,18 @@ export function useOptimization(): UseOptimization {
       };
 
       try {
-        const es = new EventSource(url);
+        const es = new EventSource(url, { withCredentials: true });
         es.onmessage = (m) => {
           try {
             const parsed = JSON.parse(m.data) as SseEvent;
             handleEvent(parsed);
           } catch {
-            // ignore malformed
+            /* ignore malformed */
           }
         };
         es.onerror = () => {
           es.close();
-          if (started || usedSim) return;
+          if (started || usedSim || !dto) return;
           usedSim = true;
           log(
             '<span class="text-warn">! sse failed — falling back to simulated stream</span>',
@@ -211,28 +317,67 @@ export function useOptimization(): UseOptimization {
         };
         unsubRef.current = () => es.close();
 
-        // If nothing has come through in 800ms, assume the gateway is down
-        // and start the simulator so the UI still demonstrates the flow.
-        setTimeout(() => {
-          if (!started && !usedSim) {
-            usedSim = true;
-            log(
-              '<span class="text-warn">! no events received — simulating</span>',
-            );
-            try {
-              es.close();
-            } catch {}
-            unsubRef.current = simulateRun(dto, handleEvent);
-          }
-        }, 800);
+        if (dto) {
+          // If nothing has come through, assume gateway is down and simulate.
+          setTimeout(() => {
+            if (!started && !usedSim) {
+              usedSim = true;
+              log(
+                '<span class="text-warn">! no events received — simulating</span>',
+              );
+              try {
+                es.close();
+              } catch {}
+              unsubRef.current = simulateRun(dto, handleEvent);
+            }
+          }, 800);
+        }
       } catch {
-        log(
-          '<span class="text-warn">! EventSource unavailable — simulating</span>',
-        );
-        unsubRef.current = simulateRun(dto, handleEvent);
+        if (dto) {
+          log(
+            '<span class="text-warn">! EventSource unavailable — simulating</span>',
+          );
+          unsubRef.current = simulateRun(dto, handleEvent);
+        }
       }
     },
     [log],
+  );
+
+  const hydrate = useCallback(
+    async (runId: string) => {
+      setHydrating(true);
+      try {
+        if (unsubRef.current) {
+          unsubRef.current();
+          unsubRef.current = null;
+        }
+        const [s, r] = await Promise.all([getStatus(runId), getResult(runId, 1, 200)]);
+        const hydrated = fromHydration(s, r);
+        dispatch({
+          kind: "hydrate",
+          runId,
+          status: hydrated.status,
+          candidates: hydrated.candidates,
+          counters: hydrated.counters,
+          totalExpected: hydrated.totalExpected,
+          error: null,
+        });
+        log(
+          `<span class="text-fg">run.restore</span> <span class="text-accent">"${runId}"</span> · processed=<span class="text-yellow">${s.processedCount}</span>/<span class="text-yellow">${s.totalEvaluations}</span>`,
+        );
+        if (s.status === "pending") {
+          subscribeLive(runId);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "hydrate failed";
+        log(`<span class="text-err">✗ ${msg}</span>`);
+        dispatch({ kind: "error", error: msg });
+      } finally {
+        setHydrating(false);
+      }
+    },
+    [log, subscribeLive],
   );
 
   const start = useCallback(async () => {
@@ -258,15 +403,24 @@ export function useOptimization(): UseOptimization {
       );
     }
     dispatch({ kind: "runId", runId });
+    onRunIdChangeRef.current?.(runId);
     log(
       `<span class="text-fg">run.start</span> <span class="text-accent">"${runId}"</span> · variants=<span class="text-yellow">${dto.totalPrompts}</span> models=<span class="text-yellow">${(dto.evaluationModels || []).length || dto.testsPerPrompt || 0}</span>`,
     );
     dispatch({ kind: "status", status: "streaming" });
 
-    subscribe(runId, dto);
-  }, [form, log, subscribe]);
+    subscribeLive(runId, dto);
+  }, [form, log, subscribeLive]);
+
+  // Hydrate from initialRunId on mount.
+  const initialRunIdRef = useRef(options.initialRunId);
+  useEffect(() => {
+    const id = initialRunIdRef.current;
+    if (id) void hydrate(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => () => unsubRef.current?.(), []);
 
-  return { form, setForm, run, start, reset };
+  return { form, setForm, run, start, reset, hydrate, hydrating };
 }

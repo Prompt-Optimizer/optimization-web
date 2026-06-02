@@ -1,4 +1,5 @@
 import { Nav } from "@/components/Nav";
+import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { OptimizerScreen } from "@/components/optimizer/OptimizerScreen";
 
 export const metadata = {
@@ -10,7 +11,9 @@ export default function OptimizerPage() {
   return (
     <>
       <Nav right={{ ghost: { label: "@you", href: "/dashboard" } }} />
-      <OptimizerScreen />
+      <ProtectedRoute>
+        <OptimizerScreen />
+      </ProtectedRoute>
     </>
   );
 }

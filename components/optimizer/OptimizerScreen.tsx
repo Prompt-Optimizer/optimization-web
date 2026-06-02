@@ -1,5 +1,8 @@
 "use client";
 
+import { useRouter, useSearchParams } from "next/navigation";
+import { useCallback } from "react";
+
 import { useOptimization } from "@/lib/useOptimization";
 
 import { ConfigPanel } from "./ConfigPanel";
@@ -7,7 +10,24 @@ import { OutputPanel } from "./OutputPanel";
 import styles from "./optimizer.module.css";
 
 export function OptimizerScreen() {
-  const { form, setForm, run, start } = useOptimization();
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const initialRunId = searchParams.get("run");
+
+  const syncRunIdToUrl = useCallback(
+    (runId: string) => {
+      const next = new URLSearchParams(searchParams.toString());
+      next.set("run", runId);
+      router.replace(`/app?${next.toString()}`, { scroll: false });
+    },
+    [router, searchParams],
+  );
+
+  const { form, setForm, run, start } = useOptimization({
+    initialRunId,
+    onRunIdChange: syncRunIdToUrl,
+  });
+
   const running =
     run.status === "starting" ||
     run.status === "streaming" ||

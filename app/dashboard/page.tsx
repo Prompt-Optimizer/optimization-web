@@ -2,6 +2,7 @@ import Link from "next/link";
 
 import { Footer } from "@/components/Footer";
 import { Nav } from "@/components/Nav";
+import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { RunsTable } from "@/components/dashboard/RunsTable";
 import styles from "@/components/dashboard/dashboard.module.css";
 
@@ -29,6 +30,7 @@ export default function DashboardPage() {
   return (
     <>
       <Nav right={{ cta: { label: "→ new run", href: "/app" }, ghost: { label: "@you", href: "/auth" } }} />
+      <ProtectedRoute>
       <div className={styles.dash}>
         <div className={styles.head}>
           <div>
@@ -111,6 +113,7 @@ export default function DashboardPage() {
 
         <RunsTable runs={RUNS} />
       </div>
+      </ProtectedRoute>
       <Footer
         links={[
           { label: "overview", href: "/" },

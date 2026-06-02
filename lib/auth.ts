@@ -1,68 +1,117 @@
-const TOKEN_KEY = "po_access_token";
+import type {
+  AuthApiResponse,
+  GoogleAuthDto,
+  SignInDto,
+  SignUpDto,
+  User,
+  UserResponseDto,
+} from "./types/auth";
 
-export type AuthTokens = {
-  accessToken: string;
-  refreshToken?: string;
+// Same-origin via Next.js rewrite (/api/* → ${GATEWAY_URL}/api/v1/*).
+// access/refresh tokens are expected in HttpOnly cookies set by the backend.
+const API_PREFIX = "/api";
+
+const defaultFetchInit: RequestInit = {
+  credentials: "include",
 };
 
-export type SignInBody = {
-  email: string;
-  password: string;
-};
+function extractErrorMessage(data: unknown, fallback: string): string {
+  if (!data || typeof data !== "object") return fallback;
+  const d = data as Record<string, unknown>;
+  if (typeof d.message === "string") return d.message;
+  if (Array.isArray(d.message) && d.message.length && typeof d.message[0] === "string") {
+    return d.message[0];
+  }
+  if (typeof d.error === "string") return d.error;
+  if (d.error && typeof d.error === "object" && typeof (d.error as { message?: string }).message === "string") {
+    return (d.error as { message: string }).message;
+  }
+  return fallback;
+}
 
-export type SignUpBody = {
-  email: string;
-  password: string;
-  firstName: string;
-  lastName: string;
-};
+async function apiPostJson<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(path, {
+    ...defaultFetchInit,
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify(body),
+  });
 
-export const getToken = (): string | null => {
-  if (typeof window === "undefined") return null;
-  return localStorage.getItem(TOKEN_KEY);
-};
+  const text = await res.text();
+  let data: unknown = null;
+  if (text) {
+    try {
+      data = JSON.parse(text) as unknown;
+    } catch {
+      data = { message: text };
+    }
+  }
 
-const saveTokens = (tokens: AuthTokens): void => {
-  localStorage.setItem(TOKEN_KEY, tokens.accessToken);
-};
+  if (!res.ok) {
+    throw new Error(extractErrorMessage(data, res.statusText || "Request failed"));
+  }
 
-export const clearTokens = (): void => {
-  localStorage.removeItem(TOKEN_KEY);
-};
+  return data as T;
+}
 
-const parseError = async (res: Response, fallback: string): Promise<string> => {
+function dtoToUser(dto: UserResponseDto, provider: User["provider"]): User {
+  return {
+    id: dto.id,
+    email: dto.email,
+    name: dto.name,
+    picture: dto.avatar_url,
+    provider,
+  };
+}
+
+export function parseAuthResponse(
+  data: AuthApiResponse,
+  provider: User["provider"],
+): User {
+  let userDto: UserResponseDto | null = null;
+  if (data.user && typeof data.user === "object" && "id" in data.user && "email" in data.user) {
+    userDto = data.user as UserResponseDto;
+  } else if (typeof data.id === "string" && typeof data.email === "string") {
+    userDto = {
+      id: data.id,
+      email: data.email,
+      name: typeof data.name === "string" ? data.name : "",
+      avatar_url: typeof data.avatar_url === "string" ? data.avatar_url : undefined,
+    };
+  }
+
+  if (!userDto) {
+    throw new Error("Invalid auth response: missing user");
+  }
+
+  return dtoToUser(userDto, provider);
+}
+
+export async function signUp(dto: SignUpDto): Promise<User> {
+  const data = await apiPostJson<AuthApiResponse>(`${API_PREFIX}/auth/sign-up`, dto);
+  return parseAuthResponse(data, "email");
+}
+
+export async function signIn(dto: SignInDto): Promise<User> {
+  const data = await apiPostJson<AuthApiResponse>(`${API_PREFIX}/auth/sign-in`, dto);
+  return parseAuthResponse(data, "email");
+}
+
+/** dto.token is the Google id_token (JWT) returned by GIS; backend verifies via JWKS. */
+export async function signInWithGoogle(dto: GoogleAuthDto): Promise<User> {
+  const data = await apiPostJson<AuthApiResponse>(`${API_PREFIX}/auth/google`, dto);
+  return parseAuthResponse(data, "google");
+}
+
+export async function signOutSession(): Promise<void> {
   try {
-    const body = await res.json();
-    return body?.message ?? body?.error ?? fallback;
+    await fetch(`${API_PREFIX}/auth/sign-out`, {
+      ...defaultFetchInit,
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: "{}",
+    });
   } catch {
-    return (await res.text().catch(() => "")) || fallback;
+    /* network / missing route — swallow */
   }
-};
-
-export const signIn = async (body: SignInBody): Promise<AuthTokens> => {
-  const res = await fetch("/api/auth/sign-in", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) {
-    throw new Error(await parseError(res, `sign-in failed (${res.status})`));
-  }
-  const data = (await res.json()) as AuthTokens;
-  saveTokens(data);
-  return data;
-};
-
-export const signUp = async (body: SignUpBody): Promise<AuthTokens> => {
-  const res = await fetch("/api/auth/sign-up", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) {
-    throw new Error(await parseError(res, `sign-up failed (${res.status})`));
-  }
-  const data = (await res.json()) as AuthTokens;
-  saveTokens(data);
-  return data;
-};
+}

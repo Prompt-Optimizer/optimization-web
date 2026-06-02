@@ -3,7 +3,9 @@
 import { useRouter } from "next/navigation";
 import { type FormEvent, useState } from "react";
 
-import { signIn, signUp } from "@/lib/auth";
+import { useAuth } from "@/contexts/AuthContext";
+
+import { GoogleSignInButton } from "./GoogleSignInButton";
 import styles from "./auth.module.css";
 
 type Mode = "signin" | "signup";
@@ -18,11 +20,16 @@ const passwordStrength = (v: string): number => {
 };
 
 export function AuthForms() {
+  const router = useRouter();
+  const { login, register, loginWithGoogle } = useAuth();
+
   const [mode, setMode] = useState<Mode>("signin");
   const [pwd, setPwd] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const router = useRouter();
+
+  const busy = submitting || googleLoading;
 
   const switchMode = (next: Mode) => {
     setMode(next);
@@ -34,25 +41,33 @@ export function AuthForms() {
     setSubmitting(true);
     setError(null);
     const data = new FormData(e.currentTarget);
+    const email = String(data.get("email") || "").trim();
+    const password = String(data.get("password") || "");
     try {
       if (mode === "signin") {
-        await signIn({
-          email: data.get("email") as string,
-          password: data.get("password") as string,
-        });
+        await login(email, password);
       } else {
-        await signUp({
-          email: data.get("email") as string,
-          password: data.get("password") as string,
-          firstName: data.get("firstName") as string,
-          lastName: data.get("lastName") as string,
-        });
+        const name = String(data.get("name") || "").trim();
+        await register(email, password, name);
       }
       router.push("/dashboard");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleGoogleCredential = async (credential: string) => {
+    setGoogleLoading(true);
+    setError(null);
+    try {
+      await loginWithGoogle(credential);
+      router.push("/dashboard");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Google sign-in failed.");
+    } finally {
+      setGoogleLoading(false);
     }
   };
 
@@ -96,6 +111,7 @@ export function AuthForms() {
                 placeholder="you@team.dev"
                 autoComplete="email"
                 required
+                disabled={busy}
               />
             </div>
             <div className="field">
@@ -124,16 +140,17 @@ export function AuthForms() {
                 placeholder="••••••••"
                 autoComplete="current-password"
                 required
+                disabled={busy}
               />
             </div>
             <label className="check">
-              <input type="checkbox" /> keep me signed in for 30 days
+              <input type="checkbox" disabled={busy} /> keep me signed in for 30 days
             </label>
             {error && <p className={styles.error}>{error}</p>}
             <button
               type="submit"
               className="btn btn--primary"
-              disabled={submitting}
+              disabled={busy}
               style={{ justifyContent: "center", marginTop: 4 }}
             >
               {submitting ? "authenticating…" : "sign in →"}
@@ -146,15 +163,17 @@ export function AuthForms() {
           <p className={styles.sub}>Free tier: 10 runs / month. No card.</p>
 
           <form className={styles.stack} onSubmit={submit}>
-            <div className={styles.row2}>
-              <div className="field">
-                <label className="field__label">first name</label>
-                <input className="input" name="firstName" placeholder="Olena" />
-              </div>
-              <div className="field">
-                <label className="field__label">last name</label>
-                <input className="input" name="lastName" placeholder="Koval" />
-              </div>
+            <div className="field">
+              <label className="field__label">name</label>
+              <input
+                className="input"
+                name="name"
+                placeholder="Olena Koval"
+                autoComplete="name"
+                required
+                minLength={2}
+                disabled={busy}
+              />
             </div>
             <div className="field">
               <label className="field__label">work email</label>
@@ -163,7 +182,9 @@ export function AuthForms() {
                 type="email"
                 name="email"
                 placeholder="you@team.dev"
+                autoComplete="email"
                 required
+                disabled={busy}
               />
             </div>
             <div className="field">
@@ -173,9 +194,11 @@ export function AuthForms() {
                 type="password"
                 name="password"
                 placeholder="••••••••"
+                autoComplete="new-password"
                 value={pwd}
                 onChange={(e) => setPwd(e.target.value)}
                 required
+                disabled={busy}
               />
               <div className={styles.pwd} aria-hidden>
                 {[0, 1, 2, 3].map((i) => (
@@ -187,7 +210,7 @@ export function AuthForms() {
               </span>
             </div>
             <label className="check">
-              <input type="checkbox" required />
+              <input type="checkbox" required disabled={busy} />
               <span>
                 I agree to the{" "}
                 <a href="#" className="link" onClick={(e) => e.preventDefault()}>
@@ -204,7 +227,7 @@ export function AuthForms() {
             <button
               type="submit"
               className="btn btn--primary"
-              disabled={submitting}
+              disabled={busy}
               style={{ justifyContent: "center", marginTop: 4 }}
             >
               {submitting ? "creating…" : "create account →"}
@@ -216,15 +239,18 @@ export function AuthForms() {
       <div className={styles.divider}>or continue with</div>
 
       <div className={styles.oauth}>
-        <button className="btn" type="button">
-          <svg width="14" height="14" viewBox="0 0 24 24">
-            <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.55-.2-2.27H12v4.51h6.47a5.53 5.53 0 0 1-2.4 3.63v3.02h3.88c2.27-2.1 3.54-5.18 3.54-8.89z" />
-            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.02c-1.08.72-2.45 1.16-4.05 1.16-3.13 0-5.78-2.11-6.73-4.96H1.27v3.13A11.99 11.99 0 0 0 12 24z" />
-            <path fill="#FBBC05" d="M5.27 14.27a7.21 7.21 0 0 1 0-4.54V6.6H1.27a12 12 0 0 0 0 10.8l4-3.13z" />
-            <path fill="#EA4335" d="M12 4.77c1.77 0 3.35.61 4.6 1.8l3.43-3.43A11.96 11.96 0 0 0 12 0a11.99 11.99 0 0 0-10.73 6.6l4 3.13C6.22 6.88 8.87 4.77 12 4.77z" />
-          </svg>
-          Google
-        </button>
+        <GoogleSignInButton
+          label={
+            googleLoading
+              ? "Signing in with Google…"
+              : mode === "signin"
+                ? "Sign in with Google"
+                : "Sign up with Google"
+          }
+          text={mode === "signin" ? "signin_with" : "signup_with"}
+          disabled={busy}
+          onCredential={handleGoogleCredential}
+        />
       </div>
 
       <div className={styles.foot}>
