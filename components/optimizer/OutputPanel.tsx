@@ -10,6 +10,7 @@ import type {
 import { CandidateGrid } from "./CandidateGrid";
 import { LiveConsole } from "./LiveConsole";
 import { ProgressRow } from "./ProgressRow";
+import { ResultsPanel } from "./ResultsPanel";
 import { StatusBar } from "./StatusBar";
 import styles from "./optimizer.module.css";
 
@@ -39,11 +40,26 @@ export function OutputPanel({
             Math.max(1, totalExpected * 2),
         );
 
+  const modelCount = new Set(
+    Object.values(candidates)
+      .map((c) => c.model)
+      .filter(Boolean),
+  ).size;
+
   return (
     <section className={styles.paneOut}>
-      <StatusBar status={status} runId={runId} counters={counters} />
+      <StatusBar
+        status={status}
+        runId={runId}
+        counters={counters}
+        modelCount={modelCount}
+      />
       <ProgressRow value={progress} />
-      <CandidateGrid candidates={candidates} />
+      {status === "completed" ? (
+        <ResultsPanel candidates={candidates} />
+      ) : (
+        <CandidateGrid candidates={candidates} />
+      )}
       <LiveConsole lines={lines} />
     </section>
   );

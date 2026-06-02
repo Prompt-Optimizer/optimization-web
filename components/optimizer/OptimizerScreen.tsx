@@ -23,23 +23,26 @@ export function OptimizerScreen() {
     [router, searchParams],
   );
 
-  const { form, setForm, run, start } = useOptimization({
+  const { form, setForm, run, start, reset } = useOptimization({
     initialRunId,
     onRunIdChange: syncRunIdToUrl,
   });
 
-  const running =
-    run.status === "starting" ||
-    run.status === "streaming" ||
-    run.status === "ranking";
+  // Once a run is started or opened by runId the config is frozen; "new run"
+  // clears the run state and drops the ?run= param so the form is editable again.
+  const startNew = useCallback(() => {
+    reset();
+    router.replace("/app", { scroll: false });
+  }, [reset, router]);
 
   return (
     <div className={styles.app}>
       <ConfigPanel
         state={form}
         setState={setForm}
-        running={running}
+        status={run.status}
         onStart={() => void start()}
+        onNewRun={startNew}
       />
       <OutputPanel
         status={run.status}

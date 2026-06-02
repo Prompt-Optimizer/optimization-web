@@ -620,7 +620,7 @@ export default function AlgorithmsPage() {
                 ["gemini-2.5-pro",   "gemini",    "Gemini 2.5 Pro"],
                 ["gemini-2.5-flash", "gemini",    "Gemini 2.5 Flash"],
                 ["gemini-2.5-flash-lite","gemini","Gemini 2.5 Flash-Lite"],
-                ["gemini-2.0-flash", "gemini",    "Gemini 2.0 Flash"],
+                ["gemini-3.1-flash-lite", "gemini", "Gemini 3.1 Flash-Lite"],
               ].map(([id, prov, name]) => (
                 <tr key={id}>
                   <td>{id}</td>

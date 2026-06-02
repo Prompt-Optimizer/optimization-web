@@ -3,6 +3,7 @@ import type {
   CriterionType,
   EvaluationConfig,
   EvaluationType,
+  RunSummary,
   StartOptimizationDto,
 } from "./types";
 
@@ -129,6 +130,74 @@ export const buildStartDto = (state: FormState): BuildResult => {
   }
 
   return { dto, errors };
+};
+
+// Reverse of buildStartDto's rule packing: turn a persisted `evaluation.rules`
+// object back into the builder UI state so a loaded run shows its real rules.
+const ruleBuilderFromRules = (
+  rules?: Record<string, unknown>,
+): RuleBuilderState => {
+  if (!rules) return EMPTY_RULE_BUILDER;
+  const asList = (v: unknown): string =>
+    Array.isArray(v) ? v.map(String).join(", ") : "";
+  const known = new Set(["keywords", "bannedWords", "minLength", "maxLength"]);
+  const custom: Array<{ id: number; name: string; description: string }> = [];
+  let id = 0;
+  for (const [k, v] of Object.entries(rules)) {
+    if (known.has(k)) continue;
+    custom.push({
+      id: id++,
+      name: k,
+      description: typeof v === "string" ? v : String(v),
+    });
+  }
+  const minL = rules.minLength;
+  const maxL = rules.maxLength;
+  return {
+    keywords: {
+      enabled: Array.isArray(rules.keywords),
+      values: asList(rules.keywords),
+    },
+    bannedWords: {
+      enabled: Array.isArray(rules.bannedWords),
+      values: asList(rules.bannedWords),
+    },
+    minLength: {
+      enabled: typeof minL === "number",
+      value: typeof minL === "number" ? String(minL) : "",
+    },
+    maxLength: {
+      enabled: typeof maxL === "number",
+      value: typeof maxL === "number" ? String(maxL) : "",
+    },
+    custom,
+  };
+};
+
+/**
+ * Rebuilds editable form state from a persisted run summary, so opening a run by
+ * runId shows what was optimized on the left. The runner models / testsPerPrompt
+ * aren't persisted on the entity, so those fall back to defaults.
+ */
+export const formFromRun = (run: RunSummary): FormState => {
+  const criteria =
+    run.optimizationCriteria && run.optimizationCriteria.length > 0
+      ? run.optimizationCriteria.map((c) => ({ type: c.type, weight: c.weight }))
+      : DEFAULT_FORM_STATE.criteria;
+  const ev = run.evaluation;
+  return {
+    inputPrompt: run.inputPrompt ?? "",
+    totalPrompts: run.totalGeneratedPrompts || DEFAULT_FORM_STATE.totalPrompts,
+    evaluationModels: [],
+    testsPerPrompt: null,
+    criteria,
+    evaluation: {
+      type: ev?.type ?? "plain_explanation",
+      description: ev?.description ?? "",
+      expectedOutput: ev?.expectedOutput ?? "",
+      rulesBuilder: ruleBuilderFromRules(ev?.rules),
+    },
+  };
 };
 
 export const normalizeWeights = (criteria: CriterionDraft[]): CriterionDraft[] => {

@@ -8,6 +8,7 @@ interface Props {
   status: RunStatus;
   runId: string | null;
   counters: RunCounters;
+  modelCount: number;
 }
 
 const STATUS_COLOR: Record<RunStatus, string> = {
@@ -19,7 +20,7 @@ const STATUS_COLOR: Record<RunStatus, string> = {
   failed: "var(--err)",
 };
 
-export function StatusBar({ status, runId, counters }: Props) {
+export function StatusBar({ status, runId, counters, modelCount }: Props) {
   return (
     <div className={styles.statusBar}>
       <span className="chip">
@@ -34,6 +35,11 @@ export function StatusBar({ status, runId, counters }: Props) {
       </span>
       <div className={styles.statusBarGrow} />
       <div className={styles.statusBarChips}>
+        {modelCount > 0 && (
+          <span className="chip">
+            {modelCount} {modelCount === 1 ? "model" : "models"}
+          </span>
+        )}
         <span className="chip">{counters.generated} generated</span>
         <span className="chip">{counters.evaluated} evaluated</span>
         <span className="chip">${counters.cost.toFixed(4)}</span>
